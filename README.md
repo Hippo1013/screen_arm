@@ -61,6 +61,7 @@ v1 模块关键依赖：`mediapipe 0.10.35`、`opencv-python 4.13.0`、`numpy 2.
 5. 没有相机时，用无相机模式或合成发包器调试（见“推荐入口”和“常用验证命令”）。
 
 ## 当前模块
+
 ```text
 face_pose_module/      第一版人脸平面建模模块，使用 RGB-D + MediaPipe
 face_pose_module_v2/   第二版人脸姿态模块，使用 RGB + IMU + 3DDFA_V2
@@ -88,72 +89,120 @@ AGENT.md               开发记录、调试结论与后续 agent 须知
 ```
 
 ## 推荐入口
-实时连续跟随联调优先使用 v2 人脸姿态模块和`test_v4`仿真脚本：
+
+实时连续跟随联调优先使用 v2 人脸姿态模块和 `test_v4` 仿真脚本：
+
 ```matlab
 addpath('test_v4', '-begin')
 demo_face_pose_screen_arm_realtime_servo_udp_avatar
 ```
+
 无相机调试模式：
+
 ```matlab
 addpath('test_v4', '-begin')
-demo_face_pose_screen_arm_realtime_servo_udp_avatar_no_camera
+demo_face_pose_screen_arm_realtime_servo_udp_avatar("large", false)
 ```
-（不发 UDP，用键盘逐帧移动目标；需要 CoppeliaSim 配合联调）
-无相机发包器：
+
+`test_v4` 使用单一 `timer` 以 `0.04 s` 周期运行连续视觉伺服：每拍读取最新 UDP 姿态、滤波目标法向量、用阻尼最小二乘雅可比速度伺服走一小步，并对机械臂重绘降频。
+
+稳定对照组仍使用 `test_v3` 离散触发式跟随：
+
+```matlab
+addpath('test_v3', '-begin')
+demo_face_pose_screen_arm_live_follow_udp_avatar
+```
+
+无相机调试模式：
+
+```matlab
+addpath('test_v3', '-begin')
+demo_face_pose_screen_arm_live_follow_udp_avatar("large", false)
+```
+
+这些脚本会使用 UDP 接收 `face_pose_module_v2` 的人脸方向向量和 IMU 信息，并在仿真中绘制：
+
+- 固定人头/人脸参考点；
+- 人脸方向箭头；
+- 屏幕目标位姿箭头；
+- Steve 风格坐姿人物模型；
+- 机械臂末端到目标位姿的跟随过程。
+
+## 人脸姿态模块
+
+第一版模块：
+
 ```powershell
-cd test_v4
-conda activate screen_arm_v2
-python tools\fake_pose_sender.py --frames 600 --fps 25 --mode figure8
+cd E:\robotics\final_project\ws\face_pose_module
+conda activate screen_arm
+python main.py --config config.yaml
 ```
-（合成发包器会向 UDP 12345 发包）
+
+第二版模块：
+
+```powershell
+cd E:\robotics\final_project\ws\face_pose_module_v2
+conda activate screen_arm_v2
+python main.py --config config.yaml --no-udp
+```
+
+`test_v2`、`test_v3` 和 `test_v4` 联合测试会按脚本配置启动或接收 v2 UDP 数据。v2 输出中，当前 MATLAB 联合控制主要使用：
+
+```text
+t
+valid
+normal
+imu.accel
+```
+
+其中 `normal` 表示相机坐标系下的人脸方向，`imu.accel` 用于估计相机俯仰角。v2 的 `center` 只是兼容字段，不作为当前机械臂控制的真实人头位置。
+
+## 机械臂模型
+
+机械臂模型在 `screen_arm/` 中，当前仿真使用带桌面和深度相机示意模型的 URDF：
+
+```text
+screen_arm/generated/urdf/face_screen_support_arm_depth_camera.urdf
+```
+
+常用 MATLAB 模型检查脚本：
+
+```matlab
+addpath('screen_arm/test', '-begin')
+demo_face_screen_arm_joint_sliders
+```
+
+固定人头、手动调节人脸方向并测试 IK/轨迹规划：
+
+```matlab
+addpath('test', '-begin')
+demo_face_view_target_ik_trajectory
+```
 
 ## 关键测试脚本
-人脸模块（v2）模型测试：
-```powershell
-cd face_pose_module_v2
-conda activate screen_arm_v2
-python main.py --config config.yaml
+
+```text
+test/demo_face_view_target_ik_trajectory.m
+  固定人头位置，通过 UI 调节人脸方向，测试屏幕目标位姿、IK 可达性和轨迹规划。
+
+test/demo_face_pose_screen_arm_live_follow_udp.m
+  第一版人脸模块 + 机械臂仿真的 UDP 联合测试。
+
+test_v2/demo_face_pose_screen_arm_live_follow_udp.m
+  第二版人脸姿态模块 + 机械臂仿真的 UDP 联合测试。
+
+test_v2/demo_face_pose_screen_arm_live_follow_udp_avatar.m
+  在 v2 UDP 联合测试基础上加入 Steve 小人头部可视化。
+
+test_v3/demo_face_pose_screen_arm_live_follow_udp_avatar.m
+  稳定对照脚本；离散触发式跟随，保留 Steve 小人，运动期间继续更新人脸预览，并加入软视角保护。
+
+test_v4/demo_face_pose_screen_arm_realtime_servo_udp_avatar.m
+  实时视觉伺服脚本；连续消费最新人脸方向，DLS 差分 IK 小步跟随，并提供伺服诊断 UI。
+
+test_v4/tools/fake_pose_sender.py
+  无相机测试用 UDP 合成发包器，支持 sweep、step、jitter、invalid、farfield 模式。
 ```
-（默认输出人脸框、角度和姿态）
-人脸模块（v2）UDP 联合测试：
-```powershell
-cd face_pose_module_v2
-conda activate screen_arm_v2
-python tests\udp_smoke_test.py
-```
-（发包端；收包端用 MATLAB 的`test_v2\run_udp_demo.m`，或`test_v2\test_udp_avatar.m`）
-人脸模块（v1）模型测试：
-```powershell
-cd face_pose_module
-conda activate screen_arm
-python main.py --config config.yaml
-```
-（默认输出人脸框、角度和姿态）
-人脸模块（v1）UDP 联合测试：
-```powershell
-cd face_pose_module
-conda activate screen_arm
-python tests\udp_smoke_test.py
-```
-（发包端；收包端用 MATLAB 的`test\run_udp_demo.m`，或`test\test_udp_avatar.m`）
-固定目标位姿测试：
-```matlab
-test\run_discrete_follow_tests
-```
-（目标位置固定在桌面右上方，由 Steve 小人头和屏幕法线可视化）
-实时伺服仿真（test_v4）：
-```matlab
-addpath('test_v4', '-begin')
-demo_face_pose_screen_arm_realtime_servo_udp_avatar
-```
-（MATLAB 实时视觉伺服脚本）
-无相机发包器（test_v4）：
-```powershell
-cd test_v4
-conda activate screen_arm_v2
-python tools\fake_pose_sender.py --frames 600 --fps 25 --mode figure8
-```
-（合成发包器会向 UDP 12345 发包）
 
 ## 路线图
 
@@ -172,15 +221,19 @@ python tools\fake_pose_sender.py --frames 600 --fps 25 --mode figure8
 - 实时性调优：1280x720 @ 30fps + IMU 实测约 16.5 FPS，如实时性不足，降到 848x480 或 640x480。
 
 ## 关键参数与后续方向
-详细内容见[关键参数.md](关键参数.md)与[后续开发方向.md](后续开发方向.md)。下面只记录当前重要约定：
-```text
-屏幕大小：15.6 英寸、384.4 mm x 238.8 mm
-屏幕安装位置：默认桌面后方，距桌面边缘（屏幕侧）95 mm
-最佳观看距离：300–600 mm，期望 400 mm
-人脸建议摆放：前方约 75 cm、高约 20 cm、相机上仰约 15°
-人脸法向量：指向眼睛内侧（面部朝向相机）
-伺服模式：test_v3 离散触发式跟随（稳定对照），test_v4 实时视觉伺服式连续跟随
-```
+
+- [关键参数.md](关键参数.md)：记录相机示意模型位置、固定人头参考点、初始末端位置和现实测试摆放距离。
+- [后续开发方向.md](后续开发方向.md)：记录从“离散触发式跟随”升级到“实时视觉伺服式连续跟随”的设计方向和 v4 落地状态。
+- [AGENT.md](AGENT.md)：记录项目开发过程、调试结论和后续 agent 需要知道的实现细节。
+
+## 当前重要约定
+
+- 固定人头/人脸参考点暂用 `state.faceCenter = [0.65, 0.00, 1.00]`。
+- 默认屏幕观看距离优先尝试 `0.45 m`。
+- 当前可接受人脸到屏幕中心距离范围为 `[0.30, 0.60] m`。
+- 仿真中的相机位置固定为机械臂基座上的深度相机示意模型中心。
+- 相机 `yaw` 和 `roll` 默认端正，`pitch` 由 D435i IMU 的加速度方向估计。
+- `test_v3` 是“离散触发式跟随”稳定对照组；`test_v4` 是“实时视觉伺服式连续跟随”实验入口。
 
 ## 安全注意事项
 
@@ -191,9 +244,23 @@ python tools\fake_pose_sender.py --frames 600 --fps 25 --mode figure8
 - 本仓库是仿真项目，没有实体机械臂；如果未来接到实体机械臂，必须先重新评审限位、急停和人员安全距离，再通电联调。
 
 ## 常用验证命令
-（请优先使用项目文档里已经确认过的命令；下面这条是 v2 模块最新的模型冒烟测试命令）
+
+MATLAB 静态检查：
+
 ```powershell
-cd face_pose_module_v2
+matlab -batch "issues=[checkcode('test_v2/demo_face_pose_screen_arm_live_follow_udp_avatar.m'); checkcode('test_v3/demo_face_pose_screen_arm_live_follow_udp_avatar.m'); checkcode('test_v4/demo_face_pose_screen_arm_realtime_servo_udp_avatar.m')]; if isempty(issues), disp('checkcode clean'); else, disp(issues); error('checkcode reported issues'); end"
+```
+
+v4 合成 UDP 发包器：
+
+```powershell
+python test_v4\tools\fake_pose_sender.py sweep
+```
+
+v2 人脸模块导入和模型加载检查：
+
+```powershell
+cd E:\robotics\final_project\ws\face_pose_module_v2
 conda activate screen_arm_v2
 python tests\import_smoke_test.py --load-model
 ```
